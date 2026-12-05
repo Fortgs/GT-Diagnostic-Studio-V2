@@ -36,6 +36,7 @@ final class CaptureTools {
     private boolean busy=false, closed=false;
     private String pendingPhoto, pendingSide, pendingMeta;
     private Presentation pattern;
+    private String patternId = "none";
     CaptureTools(Activity a,BooleanSupplier usbBusy,Supplier<String> fwInfo,Supplier<String> log,Consumer<String> note, Bundle state){
         this.a=a;this.usbBusy=usbBusy;this.fwInfo=fwInfo;this.log=log;this.note=note;
         String sid=state==null?null:state.getString("gt_capture_session");
@@ -55,6 +56,8 @@ final class CaptureTools {
         button(root,"ユーザー補助サービスを設定",()->a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         button(root,"外部画面をPNGで撮影",this::screenshot);
         button(root,"座標テストパターンを外部画面に表示",this::showPattern);
+        button(root,"診断A：XY座標マップ（縦横のずれ）",()->showProbe("XY_MAP"));
+        button(root,"診断B：離散マーカー（折り返し・重複）",()->showProbe("SPARSE"));
         button(root,"テストパターンを閉じる",this::hidePattern);
         button(root,"左目レンズをカメラで撮影",()->camera("left"));
         button(root,"右目レンズをカメラで撮影",()->camera("right"));
@@ -72,7 +75,7 @@ final class CaptureTools {
     void refresh(){if(closed||selector==null)return;Display old=selected();int oldId=old==null?-1:old.getDisplayId();displays.clear();ArrayList<String> labels=new ArrayList<>();labels.add("外部画面を選択");displays.add(null);DisplayManager dm=(DisplayManager)a.getSystemService(Context.DISPLAY_SERVICE);for(Display d:dm.getDisplays()){if(d.getDisplayId()==Display.DEFAULT_DISPLAY||!d.isValid())continue;displays.add(d);labels.add(describe(d));}selector.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,labels));if(displays.size()==2)selector.setSelection(1);else for(int i=1;i<displays.size();i++)if(displays.get(i).getDisplayId()==oldId)selector.setSelection(i);info.setText((displays.size()==1?"外部画面未検出":"外部画面: "+(displays.size()-1)+"台")+" / キャプチャ許可: "+(ExternalScreenshotService.active!=null?"有効":"未接続")+"\n"+session.getName());controls();}
     private static String describe(Display d){Display.Mode m=d.getMode();return String.format(Locale.US,"ID=%d %s %dx%d %.2fHz",d.getDisplayId(),d.getName(),m.getPhysicalWidth(),m.getPhysicalHeight(),m.getRefreshRate());}
     private Display selected(){if(selector==null)return null;int n=selector.getSelectedItemPosition();if(n<0||n>=displays.size())return null;Display d=displays.get(n);return d!=null&&d.isValid()&&d.getDisplayId()!=Display.DEFAULT_DISPLAY?d:null;}
-    private String metadata(String type,Display d){return "type="+type+"\nwall_clock_ms="+System.currentTimeMillis()+"\niso_time="+new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX",Locale.US).format(new Date())+"\nexternal_display="+(d==null?"unknown":describe(d))+"\n"+fwInfo.get()+"\n";}
+    private String metadata(String type,Display d){return "type="+type+"\nwall_clock_ms="+System.currentTimeMillis()+"\niso_time="+new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX",Locale.US).format(new Date())+"\nexternal_display="+(d==null?"unknown":describe(d))+"\n"+fwInfo.get()+"\n"+"active_test_pattern="+(pattern!=null&&pattern.isShowing()?patternId:"none")+"\n";}
     private void newSession(){new AlertDialog.Builder(a).setTitle("新規診断セット").setMessage("現在のセットは端末内に残りますが、この画面からは再選択できません。必要なZIPは先に保存してください。新しいセットを開始しますか？").setNegativeButton("中止",null).setPositiveButton("開始",(dialog,which)->{if(!available())return;session=new File(new File(a.getFilesDir(),"visual_diagnostics"),"session_"+System.currentTimeMillis());session.mkdirs();screen.setImageDrawable(null);left.setImageDrawable(null);right.setImageDrawable(null);refresh();note.accept("新しい診断セット開始");}).show();}
     private String name(String kind,String ext){return kind+"_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().substring(0,8)+"."+ext;}
     private void textFile(String name,String text)throws IOException{try(OutputStream out=new FileOutputStream(new File(session,name))){out.write(text.getBytes(StandardCharsets.UTF_8));}}
@@ -107,7 +110,70 @@ final class CaptureTools {
     private void previewLatest(ImageView v,String prefix){File[] fs=session.listFiles((dir,n)->n.startsWith(prefix)&&!n.endsWith(".txt")&&!n.endsWith(".tmp"));if(fs==null||fs.length==0)return;Arrays.sort(fs,Comparator.comparingLong(File::lastModified));File f=fs[fs.length-1];BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getPath(),o);o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1000)o.inSampleSize*=2;o.inJustDecodeBounds=false;v.setImageBitmap(BitmapFactory.decodeFile(f.getPath(),o));}
     private void showPattern(){Display d=selected();if(d==null){note.accept("外部画面を選択してください");return;}hidePattern();try{pattern=new Presentation(a,d);pattern.setContentView(new View(pattern.getContext()){
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);@Override protected void onDraw(Canvas c){int w=getWidth(),h=getHeight();c.drawColor(Color.BLACK);int[] colors={0xff325ca8,0xff248c62,0xffa86624,0xff713e99};for(int i=0;i<16;i++){float l=i*w/16f,r=(i+1)*w/16f;p.setColor(colors[i%4]);c.drawRect(l,0,r,h,p);p.setColor(Color.WHITE);p.setStrokeWidth(2);c.drawLine(l,0,l,h,p);p.setTextSize(Math.max(12,w/100f));c.drawText("X"+Math.round(l),l+4,h*.40f,p);c.drawText("#"+(i+1),l+4,h*.60f,p);}p.setColor(Color.WHITE);p.setStrokeWidth(4);c.drawRect(0,0,w,5,p);c.drawRect(0,h-5,w,h,p);c.drawRect(0,0,5,h,p);c.drawRect(w-5,0,w,h,p);p.setTextSize(Math.max(16,w/65f));c.drawText("GT TEST  "+w+" x "+h,12,h*.12f,p);for(int y=1;y<8;y++){float yy=y*h/8f;p.setStrokeWidth(1);c.drawLine(0,yy,w,yy,p);}p.setStrokeWidth(4);c.drawLine(w/2f,0,w/2f,h,p);}
-    });pattern.show();note.accept("座標テストパターン表示。実測解像度はPNG/画面情報を参照");}catch(Exception e){pattern=null;note.accept("パターン表示失敗: "+e.getMessage());}}
-    private void hidePattern(){if(pattern!=null){pattern.dismiss();pattern=null;}}
+    });pattern.show();patternId="LEGACY_16";note.accept("座標テストパターン表示。実測解像度はPNG/画面情報を参照");}catch(Exception e){pattern=null;note.accept("パターン表示失敗: "+e.getMessage());}}
+    // Host-only test patterns: no USB control, no FW commands, no timed flashing.
+    private void showProbe(final String kind) {
+        Display d=selected();
+        if(d==null){note.accept("外部ディスプレイを選択してください");return;}
+        hidePattern();
+        try {
+            pattern=new Presentation(a,d);
+            pattern.setContentView(new View(pattern.getContext()) {
+                final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+                void line(Canvas c,float x1,float y1,float x2,float y2,int color,float width){
+                    p.setColor(color);p.setStrokeWidth(width);c.drawLine(x1,y1,x2,y2,p);
+                }
+                void label(Canvas c,String text,float x,float y,float size){
+                    p.setTypeface(Typeface.MONOSPACE);p.setTextSize(size);p.setColor(Color.WHITE);
+                    p.setShadowLayer(2f,0f,0f,Color.BLACK);c.drawText(text,x,y,p);p.clearShadowLayer();
+                }
+                @Override protected void onDraw(Canvas c){
+                    final int w=getWidth(),h=getHeight();if(w<=0||h<=0)return;
+                    c.drawColor(Color.BLACK);
+                    // Coordinates refer to actual View size, not a presumed physical mode.
+                    final int cols=16,rows=8;
+                    final float cw=w/(float)cols,ch=h/(float)rows;
+                    final float fs=Math.max(9,Math.min(cw/7.5f,ch/3.2f));
+                    final int[] palette={0xff235eaa,0xff24694a,0xff8c481b,0xff623887};
+                    if("XY_MAP".equals(kind)){
+                        for(int y=0;y<rows;y++)for(int x=0;x<cols;x++){
+                            float l=x*cw,t=y*ch,r=(x+1)*cw,b=(y+1)*ch;
+                            int v=palette[(x+2*y)%4];
+                            if((y&1)==1)v=Color.rgb(Color.red(v)*3/4,Color.green(v)*3/4,Color.blue(v)*3/4);
+                            p.setColor(v);c.drawRect(l,t,r,b,p);
+                            line(c,l,t,r,t,0xffdddddd,1.5f);line(c,l,t,l,b,0xffdddddd,1.5f);
+                            label(c,String.format(Locale.US,"%02d:%d",x+1,y+1),l+4,t+fs+3,fs);
+                            label(c,"X"+Math.round(l),l+4,t+fs*2+6,fs*.85f);
+                            label(c,"Y"+Math.round(t),l+4,t+fs*3+8,fs*.85f);
+                            // Mid-column mark reveals 80px half-cell truncation at 2560 width.
+                            line(c,l+cw/2,t+ch*.77f,l+cw/2,b,0xfff7d36b,2f);
+                        }
+                    } else {
+                        // A mostly black input with unique, row-separated bright rectangles.
+                        // Any visible copies in other regions are easy to locate in a photo.
+                        int[] xs={0,3,4,7,8,9,10,12,15};
+                        int[] ys={0,1,5,2,6,1,4,3,7};
+                        for(int i=0;i<xs.length;i++){
+                            float l=xs[i]*cw,t=ys[i]*ch;
+                            p.setColor(palette[i%4]);c.drawRect(l+2,t+2,l+cw-2,t+ch-2,p);
+                            line(c,l+2,t+2,l+cw-2,t+2,Color.WHITE,2);
+                            line(c,l+2,t+2,l+2,t+ch-2,Color.WHITE,2);
+                            label(c,"M"+(i+1),l+5,t+fs+3,fs);
+                            label(c,"X"+Math.round(l),l+5,t+fs*2+6,fs*.85f);
+                            label(c,"Y"+Math.round(t),l+5,t+fs*3+8,fs*.85f);
+                        }
+                        // Dim orientation guides; not a flashing pattern.
+                        line(c,0,h/2f,w,h/2f,0xff363636,1);
+                        line(c,w/2f,0,w/2f,h,0xff363636,1);
+                    }
+                    line(c,1,1,w-2,1,Color.WHITE,2);line(c,1,h-2,w-2,h-2,Color.WHITE,2);
+                    line(c,1,1,1,h-2,Color.WHITE,2);line(c,w-2,1,w-2,h-2,Color.WHITE,2);
+                }
+            });
+            pattern.show();patternId=kind;
+            note.accept("追加テストパターン: "+kind+"（FW変更なし）");
+        }catch(Exception e){hidePattern();note.accept("パターン表示失敗: "+e.getMessage());}
+    }
+    private void hidePattern(){if(pattern!=null){pattern.dismiss();pattern=null;}patternId="none";}
     void close(){closed=true;hidePattern();io.shutdown();}
 }
