@@ -22,7 +22,7 @@ public class MainActivity extends Activity {
     private TextView status, values, log;
     private CheckBox force;
     private Spinner pages;
-    private Button start, stop, scan, grant, save;
+    private Button start, stop, scan, grant, save, resync;
     private UsbDevice device;
     private volatile boolean running=false, busy=false, destroyed=false;
     private volatile File latest;
@@ -39,22 +39,24 @@ public class MainActivity extends Activity {
         IntentFilter f=new IntentFilter(PERMISSION);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);
         ScrollView sc=new ScrollView(this); LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,32,24,32);sc.addView(root);setContentView(sc);
-        addText(root,"GT Diagnostic Studio V2 (Android updater V1)",24);
+        addText(root,"GT Diagnostic Studio V3 (Manual resync)",24);
         addText(root,"Studio V1専用。装着せずPixelにつないだまま計測。固定24項目の診断とローカルDFU更新。",15);
         status=addText(root,"未接続",16);
         scan=button(root,"USB再検出",this::refresh); grant=button(root,"USBアクセスを許可",this::permission);
-        force=new CheckBox(this);force.setText("診断用IFの強制claimを許可（通常claim失敗時のみ）");root.addView(force);force.setOnCheckedChangeListener((buttonView,checked)->fwControls());
+        force=new CheckBox(this);force.setText("診断用IFの強制claimを許可（通常claim失敗時のみ）");root.addView(force);force.setOnCheckedChangeListener((buttonView,checked)->controls());
         pages=new Spinner(this);pages.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"全項目（2ページ交互）","入力・状態（ページ0）","分割・変換・DP情報（ページ1）"}));root.addView(pages);
         start=button(root,"一括計測開始（100ms間隔目標・10秒）",this::start);stop=button(root,"停止",()->{running=false;note("停止要求");});
         values=addText(root,"ページ0: -- / ページ1: --",20);
         save=button(root,"CSVを保存",this::export);
         button(root,"画面ログをコピー",()->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("GT diagnostic",log.getText()));Toast.makeText(this,"コピーしました",Toast.LENGTH_SHORT).show();});
+        resync=button(root,"映像再同期（実験・1回のみ）",this::confirmResync);
+        addText(root,"ちらつき発生時だけ使用。FW書き込みなし。診断で状態0を確認できた場合のみ既存の再初期化コマンドを1回送信します。",14);
         addUpdater(root);log=addText(root,"",13);log.setTextIsSelectable(true);refresh();
     }
     private TextView addText(LinearLayout r,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,8,0,8);r.addView(t);return t;}
     private Button button(LinearLayout r,String s,Runnable action){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->action.run());r.addView(b);return b;}
     private void note(String s){runOnUiThread(()->{if(destroyed)return;if(++lines>150){log.setText("");lines=1;}log.append(s+"\n");});}
-    private void controls(){if(destroyed)return;scan.setEnabled(!busy);grant.setEnabled(!busy&&device!=null);force.setEnabled(!busy);pages.setEnabled(!busy);start.setEnabled(!busy&&device!=null&&manager.hasPermission(device));stop.setEnabled(busy&&running);save.setEnabled(!busy&&latest!=null);fwControls();}
+    private void controls(){if(destroyed)return;scan.setEnabled(!busy);grant.setEnabled(!busy&&device!=null);force.setEnabled(!busy);pages.setEnabled(!busy);start.setEnabled(!busy&&device!=null&&manager.hasPermission(device));stop.setEnabled(busy&&running);save.setEnabled(!busy&&latest!=null);if(resync!=null)resync.setEnabled(!busy&&device!=null&&manager.hasPermission(device)&&force.isChecked());fwControls();}
     private void refresh(){if(busy||destroyed)return;device=null;int count=0;for(UsbDevice d:manager.getDeviceList().values()){note(String.format(Locale.US,"USB %04x:%04x IF数=%d",d.getVendorId(),d.getProductId(),d.getInterfaceCount()));if(d.getVendorId()==0x3941&&d.getProductId()==0xaf50)note(describe(d));if(d.getVendorId()==0x3941&&d.getProductId()==0xaf50){device=d;count++;}}if(count!=1)device=null;dfuDevice=findUnique(DFU_PID);if(device!=null&&dfuDevice!=null){device=null;dfuDevice=null;}if(dfuDevice==null||approvedProbe!=null&&!approvedProbe.startsWith(dfuDevice.getDeviceName()+"|"))approvedProbe=null;status.setText(dfuDevice!=null?("GT DFU (AF51) / USB許可="+manager.hasPermission(dfuDevice)):(device==null?"GT通常モード(3941:AF50)を1台接続してください":("GT検出 / USB許可="+manager.hasPermission(device))));controls();}
     private void permission(){if(device==null||busy)return;if(manager.hasPermission(device)){refresh();return;}Intent i=new Intent(PERMISSION).setPackage(getPackageName());int flags=PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0);manager.requestPermission(device,PendingIntent.getBroadcast(this,0,i,flags));}
     private void start(){if(busy||device==null||!manager.hasPermission(device))return;UsbDevice d=device;boolean allowForce=force.isChecked();int selection=pages.getSelectedItemPosition();busy=true;running=true;values.setText("計測開始…");controls();worker.execute(()->measure(d,allowForce,selection));}
@@ -89,7 +91,7 @@ public class MainActivity extends Activity {
             note("open成功。66 00の固定診断ページのみ読み出します。");
             epoch=SystemClock.elapsedRealtime();int consecutive=0;
             while(running&&SystemClock.elapsedRealtime()-epoch<10000){
-                long tick=SystemClock.elapsedRealtime();seq++;int page=selection==0?(ok%2):selection-1;
+                long tick=SystemClock.elapsedRealtime();seq++;int page=selection==0?(int)((seq-1)%2):selection-1;
                 byte[] req=Packet.request();if(page==1){req[4]=0x47;req[5]=1;}byte[] response=new byte[64];int tx,rx=-1;
                 if(useHid){
                     tx=-1;
@@ -108,16 +110,81 @@ public class MainActivity extends Activity {
                 else {tx=conn.bulkTransfer(out,req,64,300);if(tx==64)rx=conn.bulkTransfer(in,response,64,500);}
                 long ms=SystemClock.elapsedRealtime()-epoch;
                 boolean signature=Packet.valid(response,rx);int marker=rx==64?(response[63]&255):-1;
-                if(signature&&marker==9+page){
-                    ok++;consecutive=0;if(page==0)p0++;else p1++;
-                    writeRow(w,ms,seq,"OK",tx,rx,page,response,true);
-                    final String msg=String.format(Locale.US,"ページ0: %d件 / ページ1: %d件\n最新ページ: %d / marker: %d\nw10: %d / w11: %d\n経過: %d ms",p0,p1,page,marker,Packet.u32(response,52),Packet.u32(response,56),ms);
+                if(tx==64&&signature&&(marker==9||marker==10)&&(selection==0||marker==9+page)){
+                    int actualPage=marker-9;
+                    ok++;consecutive=0;if(actualPage==0)p0++;else p1++;
+                    writeRow(w,ms,seq,actualPage==page?"OK":"OK_OTHER_PAGE",tx,rx,page,response,true);
+                    final String msg=String.format(Locale.US,"ページ0: %d件 / ページ1: %d件\n最新ページ: %d / marker: %d\nw10: %d / w11: %d\n経過: %d ms",p0,p1,actualPage,marker,Packet.u32(response,52),Packet.u32(response,56),ms);
                     runOnUiThread(()->{if(!destroyed)values.setText(msg);});
                 }else{errors++;consecutive++;String reason=tx!=64?"TX_ERROR":rx<0?"RX_TIMEOUT":rx!=64?"RX_LENGTH":!signature?"BAD_SIGNATURE":"PAGE_MISMATCH";
                     writeRow(w,ms,seq,reason,tx,rx,page,response,false);note("#"+seq+" "+reason+" page="+page+" marker="+marker+" TX="+tx+" RX="+rx);if(consecutive>=3){note("連続3回失敗したため停止。ファームウェアの版も確認してください。");running=false;}}
                 w.flush();long delay=100-(SystemClock.elapsedRealtime()-tick);if(delay>0&&running)SystemClock.sleep(delay);
             }
         }catch(Exception e){errors++;String detail="ERROR: "+e.getMessage();note(detail);try(BufferedWriter ew=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file,true),StandardCharsets.UTF_8))){ew.write(String.format(Locale.US,"%d,%d,\"%s\"",SystemClock.elapsedRealtime()-epoch,seq,detail.replace("\"","\"\"").replace("\n"," | ").replace("\r","")));for(int j=0;j<17;j++)ew.write(",");ew.newLine();}catch(IOException ignored){note("CSVエラー追記失敗");}}finally{if(conn!=null){try{if(claimed)conn.releaseInterface(intf);}finally{conn.close();}}running=false;busy=false;note("終了: 有効応答="+ok+" ページ0="+p0+" ページ1="+p1+" エラー="+errors+"。CSVを保存してください。");runOnUiThread(()->{if(!destroyed){status.setText("計測終了");controls();}});}
+    }
+    // Existing GT 20261102 USB command 66 A2 01, verified against original and Studio V1.
+    // No DFU, no direct MMIO writes, no automatic resend. Only the known Pixel HID pair.
+    private void confirmResync(){
+        if(busy||device==null||!manager.hasPermission(device)||!force.isChecked())return;
+        final UsbDevice target=device;
+        new AlertDialog.Builder(this).setTitle("映像再同期（実験）")
+            .setMessage("グラスを外してから実行してください。2560×720のちらつき中のみ使用します。映像が一時消失する可能性があります。DFU書き込みはしません。改善しない場合はケーブルを抜き差ししてください。")
+            .setNegativeButton("中止",null).setPositiveButton("1回試す",(dialog,which)->{
+                if(busy||destroyed||!force.isChecked()||!manager.hasPermission(target))return;
+                busy=true;running=true;values.setText("再同期前の状態を確認中…");controls();
+                worker.execute(()->manualResync(target));
+            }).show();
+    }
+    private void manualResync(UsbDevice target){
+        UsbDeviceConnection c=null;UsbInterface f=null;boolean claimed=false,attempted=false;
+        try{
+            UsbDevice d=findUnique(NORMAL_PID);
+            if(d==null||findUnique(DFU_PID)!=null||!d.getDeviceName().equals(target.getDeviceName())||!manager.hasPermission(d))throw new IOException("USB接続が変化しました");
+            UsbEndpoint in=null,out=null;int matches=0;
+            for(int i=0;i<d.getInterfaceCount();i++){
+                UsbInterface x=d.getInterface(i);
+                if(x.getId()!=0||x.getAlternateSetting()!=0||x.getInterfaceClass()!=3||x.getInterfaceSubclass()!=0||x.getInterfaceProtocol()!=0)continue;
+                UsbEndpoint a=null,b=null;
+                for(int j=0;j<x.getEndpointCount();j++){
+                    UsbEndpoint e=x.getEndpoint(j);
+                    if(e.getType()!=UsbConstants.USB_ENDPOINT_XFER_INT||e.getMaxPacketSize()!=64)continue;
+                    if(e.getAddress()==0x81)a=e;if(e.getAddress()==0x02)b=e;
+                }
+                if(a!=null&&b!=null){matches++;f=x;in=a;out=b;}
+            }
+            if(matches!=1)throw new IOException("Pixel用のHID IF0 / 02・81を一意に特定できません");
+            c=manager.openDevice(d);if(c==null)throw new IOException("USB open失敗");
+            claimed=c.claimInterface(f,false)||c.claimInterface(f,true);if(!claimed)throw new IOException("HID claim失敗");
+            int valid=0,zero=0,normal=0,other=0;
+            for(int i=0;i<12&&running;i++){
+                byte[] response=new byte[64];
+                if(interrupt(c,out,Packet.request(),true,300)!=64)throw new IOException("事前診断TX失敗");
+                int rx=interrupt(c,in,response,false,500);
+                if(Packet.valid(response,rx)&&(response[63]&255)==9){
+                    long clock=Packet.u32(response,12),total=Packet.u32(response,20),active=Packet.u32(response,28),mode=Packet.u32(response,48)&255;
+                    if(clock!=122400L||total!=0x02ee0aa0L||active!=0x02d00a00L||mode!=2)throw new IOException("想定した2560×720 / Studio V1の状態ではありません");
+                    long e=Packet.u32(response,52),g=Packet.u32(response,56);valid++;
+                    if(e==0&&g==0)zero++;else if(e==90&&g==90)normal++;else other++;
+                }
+                if(running)SystemClock.sleep(130);
+            }
+            note("再同期前: 有効="+valid+" 両方0="+zero+" 両方90="+normal+" その他="+other);
+            if(!running||destroyed)throw new IOException("中止要求");
+            if(valid<6||zero<2||other!=0)throw new IOException("再同期条件を満たしません（有効6件以上、両方0が2件以上、その他0件）");
+            UsbDevice current=findUnique(NORMAL_PID);
+            if(current==null||!current.getDeviceName().equals(d.getDeviceName())||findUnique(DFU_PID)!=null)throw new IOException("送信直前に接続が変化しました");
+            byte[] cmd=new byte[64];cmd[0]=0x66;cmd[1]=(byte)0xa2;cmd[2]=1;
+            attempted=true;
+            int tx=interrupt(c,out,cmd,true,1500);
+            note("再同期要求 66 A2 01: TX="+tx+"/64（実行結果未確認、自動再送なし）");
+            if(tx!=64)throw new IOException("再同期送信結果不明");
+            runOnUiThread(()->{if(!destroyed)values.setText("再同期要求を1回送信しました。映像復帰を確認してください。実行結果は未確認です。");});
+        }catch(Exception e){note((attempted?"再同期結果不明：自動再送なし":"再同期未送信")+" / "+e.getMessage());}
+        finally{
+            if(c!=null){try{if(claimed)c.releaseInterface(f);}catch(Exception ignored){}finally{c.close();}}
+            if(attempted){note("再初期化待ち（8秒間は追加送信なし）");SystemClock.sleep(8000);note("映像を確認し、10秒診断を実施してください。改善しない場合はケーブルを抜き差ししてください。");}
+            running=false;finishTask();
+        }
     }
     private static void writeRow(BufferedWriter w,long ms,long seq,String state,int tx,int rx,int page,byte[] r,boolean valid)throws IOException{
         int marker=rx==64?(r[63]&255):-1;
