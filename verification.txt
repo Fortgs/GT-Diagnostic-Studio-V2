@@ -1,0 +1,5 @@
+PASS gemini_20261102_195511.zip / 1289224 10617312
+PASS RayNeoGT_Diagnostic_Studio_V1_Wide2560_EXPERIMENTAL_Package.zip / 1289224 10617312
+PASS RayNeoGT_Vertical_Config_V3_Wide2560_EXPERIMENTAL_Package.zip / 1289224 10617312
+PASS RayNeoGT_7stage_Menu_V3_EXPERIMENTAL_Package.zip / 1289224 10617312
+corrupt CRC and non-ZIP rejected
