@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
         IntentFilter f=new IntentFilter(PERMISSION);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);
         ScrollView sc=new ScrollView(this); LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,32,24,32);sc.addView(root);setContentView(sc);
-        addText(root,"GT Diagnostic Studio V3.4 (LUT read-only)",24);
+        addText(root,"GT Diagnostic Studio V3.4.1 (LUT RX fix)",24);
         addText(root,"通常診断・ページ2・固定LUT 8個の一括読み出し。LUTはV3B専用FWのみ。装着せず計測してください。",15);
         status=addText(root,"未接続",16);
         scan=button(root,"USB再検出",this::refresh); grant=button(root,"USBアクセスを許可",this::permission);
@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
     private void beginMeasure(int selection){if(busy||device==null||!manager.hasPermission(device)||destroyed)return;UsbDevice d=device;boolean allowForce=force.isChecked();busy=true;running=true;values.setText("計測開始…");controls();worker.execute(()->measure(d,allowForce,selection));}
     private void measure(UsbDevice d,boolean allowForce,int selection){
         UsbDeviceConnection conn=null;UsbInterface intf=null;boolean claimed=false;
-        int ok=0,errors=0,p0=0,p1=0,p2=0,pLut=0,nextPage=0;long seq=0;epoch=SystemClock.elapsedRealtime();
+        int ok=0,errors=0,p0=0,p1=0,p2=0,pLut=0,nextPage=0,staleCount=0;long seq=0;epoch=SystemClock.elapsedRealtime();
         File file=new File(getFilesDir(),"GT_studio_"+System.currentTimeMillis()+".csv");
         try(BufferedWriter w=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file),StandardCharsets.UTF_8))){
             w.write("elapsed_ms,seq,status,tx_bytes,rx_bytes,requested_page,returned_marker,raw_hex");for(int j=0;j<12;j++)w.write(",w"+j);w.newLine();w.flush();latest=file;
@@ -114,6 +114,22 @@ public class MainActivity extends Activity {
                     }
                 }
                 else {tx=conn.bulkTransfer(out,req,64,300);if(tx==64)rx=conn.bulkTransfer(in,response,64,500);}
+                // Consume recognized queued IN reports; never resend OUT for this page.
+                if(selection==4 && tx==64){
+                    int discarded=0;
+                    while(running && discarded<4 && staleLutReply(response,rx,page)){
+                        discarded++;staleCount++;
+                        writeRow(w,SystemClock.elapsedRealtime()-epoch,seq,"STALE_RX",tx,rx,page,response,false);w.flush();
+                        note("#"+seq+" 古い応答を破棄: page="+page+" marker="+(response[63]&255)+" / INのみ追加受信");
+                        response=new byte[64];rx=-1;
+                        try{rx=useHid?interrupt(conn,in,response,false,500):conn.bulkTransfer(in,response,64,500);}
+                        catch(Exception ex){
+                            errors++;writeRow(w,SystemClock.elapsedRealtime()-epoch,seq,"LUT_IN_EXCEPTION",tx,rx,page,response,false);w.flush();
+                            note("追加IN失敗: "+ex.getMessage()+" / 再送せず停止");running=false;break;
+                        }
+                    }
+                    if(!running)break;
+                }
                 long ms=SystemClock.elapsedRealtime()-epoch;
                 boolean signature=Packet.valid(response,rx);int marker=rx==64?(response[63]&255):-1;
                 if(tx==64&&signature&&(selection==4?marker==9+page:(marker==9||marker==10||marker==11)&&(selection==0?(marker==9||marker==10):marker==9+page))){
@@ -123,10 +139,21 @@ public class MainActivity extends Activity {
                     final String msg=selection==4?String.format(Locale.US,"LUT一括取得: %d / 195ページ\nテーブルページ: %d / 192\n経過: %d ms",nextPage,pLut,ms):actualPage==2?geometryValues(response):String.format(Locale.US,"ページ0: %d件 / ページ1: %d件\n最新ページ: %d / marker: %d\nw10: %d / w11: %d\n経過: %d ms",p0,p1,actualPage,marker,Packet.u32(response,52),Packet.u32(response,56),ms);
                     runOnUiThread(()->{if(!destroyed)values.setText(msg);});
                 }else{errors++;consecutive++;String reason=tx!=64?"TX_ERROR":rx<0?"RX_TIMEOUT":rx!=64?"RX_LENGTH":!signature?"BAD_SIGNATURE":"PAGE_MISMATCH";
-                    writeRow(w,ms,seq,reason,tx,rx,page,response,false);note("#"+seq+" "+reason+" page="+page+" marker="+marker+" TX="+tx+" RX="+rx);if(selection==4&&nextPage>0){note("一括取得中の応答異常。再送せず停止。途中のCSVを保存します。");running=false;}else if(consecutive>=3){note("連続3回失敗したため停止。ファームウェアの版も確認してください。");running=false;}}
+                    writeRow(w,ms,seq,reason,tx,rx,page,response,false);note("#"+seq+" "+reason+" page="+page+" marker="+marker+" TX="+tx+" RX="+rx);if(selection==4){note("一括取得中の応答異常。再送せず停止。途中のCSVを保存します。");running=false;}else if(consecutive>=3){note("連続3回失敗したため停止。ファームウェアの版も確認してください。");running=false;}}
                 w.flush();long delay=100-(SystemClock.elapsedRealtime()-tick);if(delay>0&&running)SystemClock.sleep(delay);
             }
-        }catch(Exception e){errors++;String detail="ERROR: "+e.getMessage();note(detail);try(BufferedWriter ew=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file,true),StandardCharsets.UTF_8))){ew.write(String.format(Locale.US,"%d,%d,\"%s\"",SystemClock.elapsedRealtime()-epoch,seq,detail.replace("\"","\"\"").replace("\n"," | ").replace("\r","")));for(int j=0;j<17;j++)ew.write(",");ew.newLine();}catch(IOException ignored){note("CSVエラー追記失敗");}}finally{if(conn!=null){try{if(claimed)conn.releaseInterface(intf);}finally{conn.close();}}if(capture!=null)capture.recordCsv(file,captureFwInfo()+"\nmeasurement_file="+file.getName()+"\nmeasurement_mode="+(selection==4?"LUT_SWEEP_3B":"NORMAL")+"\ncompleted_lut_pages="+pLut+"\n");running=false;busy=false;note("終了: 有効応答="+ok+" ページ0="+p0+" ページ1="+p1+" ページ2="+p2+" LUT="+pLut+" エラー="+errors+"。CSVを保存してください。");runOnUiThread(()->{if(!destroyed){status.setText("計測終了");controls();}});}
+        }catch(Exception e){errors++;String detail="ERROR: "+e.getMessage();note(detail);try(BufferedWriter ew=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file,true),StandardCharsets.UTF_8))){ew.write(String.format(Locale.US,"%d,%d,\"%s\"",SystemClock.elapsedRealtime()-epoch,seq,detail.replace("\"","\"\"").replace("\n"," | ").replace("\r","")));for(int j=0;j<17;j++)ew.write(",");ew.newLine();}catch(IOException ignored){note("CSVエラー追記失敗");}}finally{if(conn!=null){try{if(claimed)conn.releaseInterface(intf);}finally{conn.close();}}if(capture!=null)capture.recordCsv(file,captureFwInfo()+"\nmeasurement_file="+file.getName()+"\nmeasurement_mode="+(selection==4?"LUT_SWEEP_3B":"NORMAL")+"\ncompleted_lut_pages="+pLut+"\nstale_rx_count="+staleCount+"\nlut_rx_fix=3.4.1\n");running=false;busy=false;note("終了: 有効応答="+ok+" ページ0="+p0+" ページ1="+p1+" ページ2="+p2+" LUT="+pLut+" 古い応答="+staleCount+" エラー="+errors+"。CSVを保存してください。");runOnUiThread(()->{if(!destroyed){status.setText("計測終了");controls();}});}
+    }
+    private static boolean staleLutReply(byte[] r,int n,int page){
+        if(n!=64)return false;
+        int marker=r[63]&255;
+        if(Packet.valid(r,n)){
+            // At startup a diagnostic page from an earlier run may be queued.
+            return marker>=9 && marker<=203 && marker!=9+page && (page==0 || marker<9+page);
+        }
+        // Recognize the specific pre-diagnostic report seen at startup in the supplied log.
+        return page==0 && (r[0]&255)==0x99 && (r[1]&255)==0xc8 && r[2]==0x40 && r[3]==0
+                && r[60]==0 && r[61]==0 && r[62]==0 && r[63]==0;
     }
     private static String geometryValues(byte[] r){
         String[] names={"42110014","42120014","42110084","42120084","42E00010","42F00010","42E00014","42F00014","42E00018","42F00018","42600018","42700018"};
