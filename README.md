@@ -1,27 +1,23 @@
-# GT Diagnostic Studio V2 / Android updater V1 (experimental)
+# GT Diagnostic Studio V3.1 — Visual evidence (experimental)
 
-既存Studio V1の24項目診断は維持し、GT 20261102系のローカルZIPによるUSB DFU更新を追加。
-既存GitHubリポジトリの app/src/main/java/jp/local/gtreceiver/MainActivity.java だけ置換可能。Packet.java、ビルド用YAMLは変更不要。
-全体ZIPの場合は `.github/workflows/build.yml` も必要（ブラウザでフォルダがアップロードできない場合はCreate new fileで作成）。
+2026-12-05 / Pixel 9a / RayNeo GT. Existing MainActivity(5).java (manual resync version) is the base. No firmware included; no changes to USB request format, DFU transfer, firmware, EDID or display settings. The existing 24 diagnostic items remain unchanged. Min SDK 26 (external screenshot requires Android 11/API30+); compileSdk 35, targetSdk 32 retained from the existing build. Same package ID jp.local.gtreceiver. Version code 4 / version 3.1. No network permissions or automatic upload.
 
-## 初回確認（書き込みなし）
-1. GitHub ActionsでassembleDebug。PixelにAPKをインストール。
-2. 公式RayNeo XRアプリを終了し、十分充電したPixelにGTを接続。装着しない。PC公式復旧手段と純正20261102 ZIPを保存済みにする。
-3. USB再検出、USBアクセス許可、強制claim許可にチェック。
-4. ファームウェアZIPを選択（Studio V1の外側パッケージまたは内側ZIP）。SHA256とDFU CRCを確認する。
-5. DFUへ移行。AF51を検出しなければUSB再検出。自動再送なし。
-6. DFUアクセス許可 / 接続先確認を押し、許可後にもう一度押す。両alternateの名称、転送サイズ、GETSTATEをログに記録。DNLOADは行わない。
-7. 初回はここまでの画面ログをコピーして共有。書き込みを始めない。
+## Build in existing GitHub repository
+1. Extract this ZIP. Replace the corresponding `app/`, Gradle files and `.github/workflows/build.yml` files in the existing repository (including new XML and Java files). Do not replace only MainActivity: three new Java classes and resource declarations are required. Preserve repository-specific signing settings, secrets and wrapper if present. The included workflow is the original manual build workflow.
+2. GitHub Actions > Build GT Receiver Diagnostic APK > Run workflow > download GT-Receiver-Diagnostic-APK artifact, extract and install its debug APK.
+3. If Android reports signature mismatch, export any old CSV before uninstalling the previous build. Never uninstall during a DFU operation. Accessibility permission must be granted again if app is reinstalled.
 
-## 更新（初回接続確認後）
-確認済みZIPを書き込む→確認ダイアログ。公式OTA JSと同じ順序（OSD images、firmware）、1024Bの連番DNLOAD、各ブロックGETSTATUS、空DNLOADとmanifest確認。エラーなら停止し自動再試行しない。
-アプリを前面に維持し、抜き差し、画面消灯、アプリ終了をしない。電源断やアプリの強制終了による破損を防ぐ保証はない。
-転送完了表示は実機起動やフラッシュ読み戻しを保証しない。通常モードへの復帰と実際の表示を確認する。
-純正ZIPの更新も同じ手順。ただしAndroid経由の復旧は未検証。失敗時は既知のPC復旧手順（メニューを押しながらPCへ接続、公式 https://ota.rayneo.com/ の修復）を使用する。
+## First test (no FW change)
+- Keep Geometry V2 installed, connect GT to Pixel 9a as usual. Keep the diagnostic app on the phone display, desktop on external display. Start a new diagnostic set; export any previous set first. USB permission and forced claim are still explicit as in prior app.
+- Open "ユーザー補助サービスを設定" and enable "GT外部画面キャプチャ". Android may restrict enabling accessibility for a sideloaded app. If so, inspect the Android app-info restricted settings and grant only if you trust your locally built app. This app does not request window content or collect accessibility events. Capture is only performed after button press; disable service after testing if desired.
+- Return to app, "外部画面を再検出"; choose the intended external display (never phone display). Record display ID, mode width/height and refresh rate. Display Mode values are not proof of DP signal timing. First capture the normal desktop PNG. Check that preview is the external desktop, not phone. If screenshot fails (OS policy / invalid display / secure content), preserve error log. Do not assume the API works on this Pixel until tested.
+- Show the coordinate test pattern on the external display. Screenshot again. Presentation logical size may differ from physical display; the drawn coordinates and captured PNG dimensions are recorded. The pattern is diagnostic, not a firmware setting. Close the pattern to return to desktop.
+- Remove glasses. With pattern held on screen, use left/right camera buttons to photograph corresponding lens from eye position; keep connection and support cable. If phone camera cannot be aligned or opening camera changes external content, use a second camera/device and import left/right photos separately. Check visible pattern, no reflections/exposure clipping; do not point camera or optics toward sun. Full-size camera JPEG is requested through a one-time grant to a nonexported temp-photo provider; import preserves original bytes (may include EXIF metadata). Original JPEG orientation is preserved; preview may be rotated. Capture times are not synchronized. Imported photo time unknown; metadata records import time.
+- Run normal 10-second USB diagnostics, save ZIP via "画像・診断CSV・ログをZIP保存". Send ZIP for analysis after checking images for private desktop contents / photo metadata. ZIP includes per-image timestamps, external display info, selected/last-transfer FW hashes if known, CSV collected in this session, and current screen log (existing limited log, not complete historical log). FW selection/last transfer is NOT installed firmware readback. New session or full app restart starts a separate group; previous sessions remain app-private and cannot be reopened from this UI; export before switching sessions.
 
-## 制限
-GT向け20261102系の既知のファイル名、長さ、DFU suffix、FWヘッダ、CRCのみ許可。任意機種、異なる版、複数の内部ZIPには未対応。CRCは改ざん防止署名ではない。製造元署名の検証・読み戻し検証は未実装。OSD省略はしない。接続先名が取れない場合はalt番号を推測せず停止する。DFU通信・APKビルドは未検証。
+## What remains unimplemented
+- No digital readback from GT pixel pipeline; framebuffer existence/access/layout is unknown. The existing transformation-table pointers are not treated as image memory. Optical photos are the real observed output; Android screenshot is pre-GT. No arbitrary MMIO/RAM reads. No new firmware or additional 24-item protocol pages in this build.
+- No video capture; external display screen recording needs a separate compatible API/permission strategy and is not required for first static comparison. No simultaneous optical and digital trigger.
+- Android SDK and Gradle are unavailable in the current execution environment. Java syntax parsed with JDK compiler parser and XML parsed; no Android API typecheck, APK build, or device test. Use GitHub workflow and report build errors if any. Screenshot/Presentation/camera behavior on external desktop must be tested on the Pixel.
 
-## 検証
-公式OTA JSの buildDfuZipUpgradeTasks, dfuDownLoad, getStatus, download を参照。
-JDKコンパイラの構文解析および純JavaのZIP検証テストを実施。Android SDKなしのため型検査を含むAPKビルドは未実施。
+References: https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#takeScreenshot(int,java.util.concurrent.Executor,android.accessibilityservice.AccessibilityService.TakeScreenshotCallback) ; https://developer.android.com/reference/android/provider/MediaStore ; https://developer.android.com/reference/android/app/Presentation

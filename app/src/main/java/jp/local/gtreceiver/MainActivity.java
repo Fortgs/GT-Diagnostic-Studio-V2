@@ -28,18 +28,23 @@ public class MainActivity extends Activity {
     private volatile File latest;
     private volatile long epoch;
     private int lines=0;
+    private CaptureTools capture;
+    private volatile String lastTransfer="unknown (no FW readback)";
+    private boolean usbBusy(){return busy;}
+    private String captureFwInfo(){FirmwarePackage p=fwPackage;return "selected_package="+(p==null?"none":p.sourceHash+" / FW="+p.firmwareHash+" / OSD="+p.osdHash)+"\nlast_transfer="+lastTransfer+"\nactual_installed_fw=unverified";}
+    void refreshCaptureControls(){if(!destroyed)controls();}
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c, Intent i){
             if(PERMISSION.equals(i.getAction())) { note(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false)?"USB許可済み。診断またはDFU接続先確認へ進んでください。":"USB許可が得られませんでした。"); refresh(); }
         }
     };
     @Override public void onCreate(Bundle b){
-        super.onCreate(b); manager=(UsbManager)getSystemService(USB_SERVICE);
+        super.onCreate(b); if(b!=null)lastTransfer=b.getString("lastTransfer",lastTransfer); manager=(UsbManager)getSystemService(USB_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         IntentFilter f=new IntentFilter(PERMISSION);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);
         ScrollView sc=new ScrollView(this); LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,32,24,32);sc.addView(root);setContentView(sc);
-        addText(root,"GT Diagnostic Studio V3 (Manual resync)",24);
+        addText(root,"GT Diagnostic Studio V3.1 (Visual evidence)",24);
         addText(root,"Studio V1専用。装着せずPixelにつないだまま計測。固定24項目の診断とローカルDFU更新。",15);
         status=addText(root,"未接続",16);
         scan=button(root,"USB再検出",this::refresh); grant=button(root,"USBアクセスを許可",this::permission);
@@ -51,12 +56,12 @@ public class MainActivity extends Activity {
         button(root,"画面ログをコピー",()->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("GT diagnostic",log.getText()));Toast.makeText(this,"コピーしました",Toast.LENGTH_SHORT).show();});
         resync=button(root,"映像再同期（実験・1回のみ）",this::confirmResync);
         addText(root,"ちらつき発生時だけ使用。FW書き込みなし。診断で状態0を確認できた場合のみ既存の再初期化コマンドを1回送信します。",14);
-        addUpdater(root);log=addText(root,"",13);log.setTextIsSelectable(true);refresh();
+        addUpdater(root);capture=new CaptureTools(this,this::usbBusy,this::captureFwInfo,()->log.getText().toString(),this::note,b);capture.attach(root);log=addText(root,"",13);log.setTextIsSelectable(true);refresh();
     }
     private TextView addText(LinearLayout r,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,8,0,8);r.addView(t);return t;}
     private Button button(LinearLayout r,String s,Runnable action){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->action.run());r.addView(b);return b;}
     private void note(String s){runOnUiThread(()->{if(destroyed)return;if(++lines>150){log.setText("");lines=1;}log.append(s+"\n");});}
-    private void controls(){if(destroyed)return;scan.setEnabled(!busy);grant.setEnabled(!busy&&device!=null);force.setEnabled(!busy);pages.setEnabled(!busy);start.setEnabled(!busy&&device!=null&&manager.hasPermission(device));stop.setEnabled(busy&&running);save.setEnabled(!busy&&latest!=null);if(resync!=null)resync.setEnabled(!busy&&device!=null&&manager.hasPermission(device)&&force.isChecked());fwControls();}
+    private void controls(){if(destroyed)return;if(capture!=null&&capture.isBusy()){scan.setEnabled(false);grant.setEnabled(false);force.setEnabled(false);pages.setEnabled(false);start.setEnabled(false);stop.setEnabled(false);save.setEnabled(false);resync.setEnabled(false);fwPick.setEnabled(false);fwEnter.setEnabled(false);fwProbe.setEnabled(false);fwFlash.setEnabled(false);capture.controls();return;}scan.setEnabled(!busy);grant.setEnabled(!busy&&device!=null);force.setEnabled(!busy);pages.setEnabled(!busy);start.setEnabled(!busy&&device!=null&&manager.hasPermission(device));stop.setEnabled(busy&&running);save.setEnabled(!busy&&latest!=null);if(resync!=null)resync.setEnabled(!busy&&device!=null&&manager.hasPermission(device)&&force.isChecked());fwControls();if(capture!=null)capture.controls();}
     private void refresh(){if(busy||destroyed)return;device=null;int count=0;for(UsbDevice d:manager.getDeviceList().values()){note(String.format(Locale.US,"USB %04x:%04x IF数=%d",d.getVendorId(),d.getProductId(),d.getInterfaceCount()));if(d.getVendorId()==0x3941&&d.getProductId()==0xaf50)note(describe(d));if(d.getVendorId()==0x3941&&d.getProductId()==0xaf50){device=d;count++;}}if(count!=1)device=null;dfuDevice=findUnique(DFU_PID);if(device!=null&&dfuDevice!=null){device=null;dfuDevice=null;}if(dfuDevice==null||approvedProbe!=null&&!approvedProbe.startsWith(dfuDevice.getDeviceName()+"|"))approvedProbe=null;status.setText(dfuDevice!=null?("GT DFU (AF51) / USB許可="+manager.hasPermission(dfuDevice)):(device==null?"GT通常モード(3941:AF50)を1台接続してください":("GT検出 / USB許可="+manager.hasPermission(device))));controls();}
     private void permission(){if(device==null||busy)return;if(manager.hasPermission(device)){refresh();return;}Intent i=new Intent(PERMISSION).setPackage(getPackageName());int flags=PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0);manager.requestPermission(device,PendingIntent.getBroadcast(this,0,i,flags));}
     private void start(){if(busy||device==null||!manager.hasPermission(device))return;UsbDevice d=device;boolean allowForce=force.isChecked();int selection=pages.getSelectedItemPosition();busy=true;running=true;values.setText("計測開始…");controls();worker.execute(()->measure(d,allowForce,selection));}
@@ -120,7 +125,7 @@ public class MainActivity extends Activity {
                     writeRow(w,ms,seq,reason,tx,rx,page,response,false);note("#"+seq+" "+reason+" page="+page+" marker="+marker+" TX="+tx+" RX="+rx);if(consecutive>=3){note("連続3回失敗したため停止。ファームウェアの版も確認してください。");running=false;}}
                 w.flush();long delay=100-(SystemClock.elapsedRealtime()-tick);if(delay>0&&running)SystemClock.sleep(delay);
             }
-        }catch(Exception e){errors++;String detail="ERROR: "+e.getMessage();note(detail);try(BufferedWriter ew=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file,true),StandardCharsets.UTF_8))){ew.write(String.format(Locale.US,"%d,%d,\"%s\"",SystemClock.elapsedRealtime()-epoch,seq,detail.replace("\"","\"\"").replace("\n"," | ").replace("\r","")));for(int j=0;j<17;j++)ew.write(",");ew.newLine();}catch(IOException ignored){note("CSVエラー追記失敗");}}finally{if(conn!=null){try{if(claimed)conn.releaseInterface(intf);}finally{conn.close();}}running=false;busy=false;note("終了: 有効応答="+ok+" ページ0="+p0+" ページ1="+p1+" エラー="+errors+"。CSVを保存してください。");runOnUiThread(()->{if(!destroyed){status.setText("計測終了");controls();}});}
+        }catch(Exception e){errors++;String detail="ERROR: "+e.getMessage();note(detail);try(BufferedWriter ew=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file,true),StandardCharsets.UTF_8))){ew.write(String.format(Locale.US,"%d,%d,\"%s\"",SystemClock.elapsedRealtime()-epoch,seq,detail.replace("\"","\"\"").replace("\n"," | ").replace("\r","")));for(int j=0;j<17;j++)ew.write(",");ew.newLine();}catch(IOException ignored){note("CSVエラー追記失敗");}}finally{if(conn!=null){try{if(claimed)conn.releaseInterface(intf);}finally{conn.close();}}if(capture!=null)capture.recordCsv(file,captureFwInfo()+"\nmeasurement_file="+file.getName()+"\n");running=false;busy=false;note("終了: 有効応答="+ok+" ページ0="+p0+" ページ1="+p1+" エラー="+errors+"。CSVを保存してください。");runOnUiThread(()->{if(!destroyed){status.setText("計測終了");controls();}});}
     }
     // Existing GT 20261102 USB command 66 A2 01, verified against original and Studio V1.
     // No DFU, no direct MMIO writes, no automatic resend. Only the known Pixel HID pair.
@@ -208,9 +213,11 @@ public class MainActivity extends Activity {
         finally{if(pending)r.cancel();r.close();}
     }
     private void export(){if(busy||latest==null)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,latest.getName());startActivityForResult(i,EXPORT);}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==PICK_FW){if(result==RESULT_OK&&data!=null&&data.getData()!=null)loadFirmware(new UriHolder(data.getData()));return;}if(request!=EXPORT||result!=RESULT_OK||data==null||data.getData()==null||latest==null)return;try(InputStream in=new FileInputStream(latest);OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("保存先を開けません");byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);note("CSV保存完了");}catch(Exception e){note("保存失敗: "+e.getMessage());}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(capture!=null&&capture.onResult(request,result,data))return;if(request==PICK_FW){if(result==RESULT_OK&&data!=null&&data.getData()!=null)loadFirmware(new UriHolder(data.getData()));return;}if(request!=EXPORT||result!=RESULT_OK||data==null||data.getData()==null||latest==null)return;try(InputStream in=new FileInputStream(latest);OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("保存先を開けません");byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);note("CSV保存完了");}catch(Exception e){note("保存失敗: "+e.getMessage());}}
+    @Override protected void onResume(){super.onResume();if(capture!=null&&!capture.isBusy())capture.refresh();}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(capture!=null)capture.saveState(b);b.putString("lastTransfer",lastTransfer);}
     @Override protected void onStop(){running=false;super.onStop();}
-    @Override protected void onDestroy(){destroyed=true;running=false;unregisterReceiver(receiver);worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;running=false;if(capture!=null)capture.close();unregisterReceiver(receiver);worker.shutdown();super.onDestroy();}
     // Local DFU updater: fixed GT 20261102 package family only.
     private static final int PICK_FW=21, VID=0x3941, NORMAL_PID=0xaf50, DFU_PID=0xaf51;
     private TextView fwInfo, fwProgress;
@@ -315,12 +322,13 @@ public class MainActivity extends Activity {
     private void flash(UsbDevice d,FirmwarePackage p,String approval){
         try{
             DfuTargets t;UsbDeviceConnection c=openDfu(d);try{t=discoverDfu(d,c);if(!t.key(d).equals(approval))throw new IOException("接続先が事前確認と一致しません");}finally{c.close();}
-            note("書き込み開始: "+p.sourceHash);long all=(long)p.osd.length+p.firmware.length;
+            lastTransfer="attempted / actual installed FW unknown: "+p.sourceHash+" / FW="+p.firmwareHash;note("書き込み開始: "+p.sourceHash);long all=(long)p.osd.length+p.firmware.length;
             transferPart(d,t.osd,p.osd,"OSD",0,all,false,t.xfer);
             SystemClock.sleep(200); // official updater closes/reopens the session between alternate settings
             UsbDevice next=findUnique(DFU_PID);if(next==null||!next.getDeviceName().equals(d.getDeviceName()))throw new IOException("OSD後のDFU接続変化。自動続行しません。");
             DfuTargets t2;c=openDfu(next);try{t2=discoverDfu(next,c);if(!t2.key(next).equals(approval))throw new IOException("OSD後に転送先が変化");}finally{c.close();}
             boolean confirmed=transferPart(next,t2.firmware,p.firmware,"FW",p.osd.length,all,true,t2.xfer);
+            lastTransfer="all blocks sent; readback unverified: "+p.sourceHash+" / FW="+p.firmwareHash+" / time_ms="+System.currentTimeMillis();
             if(confirmed){note("DFU転送・最終ステータス正常。読み戻し未検証。再接続して表示を確認してください。");updateProgress("転送完了 / 実機起動未確認");}
             else{note("全ブロック送信後にDFU離脱/リセット要求。最終反映は未確認。通常モードと映像を確認してください。");updateProgress("転送済み / 最終反映未確認");}
         }catch(Exception e){note("更新停止: "+e.getMessage()+"。自動再試行しません。公式PC復旧手順を使用してください。");updateProgress("更新停止 / 復旧要確認");}finally{finishTask();}
