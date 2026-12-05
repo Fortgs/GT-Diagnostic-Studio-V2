@@ -85,7 +85,12 @@ final class CaptureTools {
             @Override public void onFailure(int error){done("外部画面撮影失敗 code="+error+"（保護画面・外部画面のOS制約等。内蔵画面への代替撮影はしません）");}
         });}catch(Exception e){done("外部画面撮影失敗: "+e.getMessage());}}
     private void camera(String side){try{File dir=new File(a.getCacheDir(),"lens_capture");dir.mkdirs();File f=new File(dir,"lens_"+UUID.randomUUID().toString().replace("-","")+".jpg");if(!f.createNewFile())throw new IOException("一時ファイル作成失敗");pendingPhoto=f.getName();pendingSide=side;pendingMeta=metadata("optical_"+side,selected());Uri u=Uri.parse("content://"+a.getPackageName()+".lensphoto/"+pendingPhoto);
-        Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,u).setClipData(ClipData.newRawUri("GT lens photo",u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);setBusy(true);a.startActivityForResult(i,CAMERA);
+        Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        i.putExtra(MediaStore.EXTRA_OUTPUT, u);
+        i.setClipData(ClipData.newRawUri("GT lens photo", u));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        setBusy(true);
+        a.startActivityForResult(i, CAMERA);
         }catch(Exception e){clearCamera();setBusy(false);note.accept("カメラ起動失敗: "+e.getMessage()+"。別端末の写真追加も使用できます");}}
     private void clearCamera(){if(pendingPhoto!=null&&pendingPhoto.matches("lens_[a-f0-9]{32}\\.jpg")){Uri u=Uri.parse("content://"+a.getPackageName()+".lensphoto/"+pendingPhoto);a.revokeUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);new File(new File(a.getCacheDir(),"lens_capture"),pendingPhoto).delete();}pendingPhoto=pendingSide=pendingMeta=null;}
     private void pick(int req){try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),req);}catch(Exception e){note.accept("画像選択失敗: "+e.getMessage());}}
