@@ -44,12 +44,12 @@ public class MainActivity extends Activity {
         IntentFilter f=new IntentFilter(PERMISSION);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);
         ScrollView sc=new ScrollView(this); LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,32,24,32);sc.addView(root);setContentView(sc);
-        addText(root,"GT Diagnostic Studio V3.1 (Visual evidence)",24);
-        addText(root,"Studio V1専用。装着せずPixelにつないだまま計測。固定24項目の診断とローカルDFU更新。",15);
+        addText(root,"GT Diagnostic Studio V3.2 (Geometry probe)",24);
+        addText(root,"通常24項目＋実験用ページ2（12項目・1回限定）。ページ2は専用FWのみ。装着せず計測してください。",15);
         status=addText(root,"未接続",16);
         scan=button(root,"USB再検出",this::refresh); grant=button(root,"USBアクセスを許可",this::permission);
         force=new CheckBox(this);force.setText("診断用IFの強制claimを許可（通常claim失敗時のみ）");root.addView(force);force.setOnCheckedChangeListener((buttonView,checked)->controls());
-        pages=new Spinner(this);pages.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"全項目（2ページ交互）","入力・状態（ページ0）","分割・変換・DP情報（ページ1）"}));root.addView(pages);
+        pages=new Spinner(this);pages.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"全項目（2ページ交互）","入力・状態（ページ0）","分割・変換・DP情報（ページ1）","描画設定（ページ2・実験・1回のみ）"}));root.addView(pages);
         start=button(root,"一括計測開始（100ms間隔目標・10秒）",this::start);stop=button(root,"停止",()->{running=false;note("停止要求");});
         values=addText(root,"ページ0: -- / ページ1: --",20);
         save=button(root,"CSVを保存",this::export);
@@ -64,10 +64,11 @@ public class MainActivity extends Activity {
     private void controls(){if(destroyed)return;if(capture!=null&&capture.isBusy()){scan.setEnabled(false);grant.setEnabled(false);force.setEnabled(false);pages.setEnabled(false);start.setEnabled(false);stop.setEnabled(false);save.setEnabled(false);resync.setEnabled(false);fwPick.setEnabled(false);fwEnter.setEnabled(false);fwProbe.setEnabled(false);fwFlash.setEnabled(false);capture.controls();return;}scan.setEnabled(!busy);grant.setEnabled(!busy&&device!=null);force.setEnabled(!busy);pages.setEnabled(!busy);start.setEnabled(!busy&&device!=null&&manager.hasPermission(device));stop.setEnabled(busy&&running);save.setEnabled(!busy&&latest!=null);if(resync!=null)resync.setEnabled(!busy&&device!=null&&manager.hasPermission(device)&&force.isChecked());fwControls();if(capture!=null)capture.controls();}
     private void refresh(){if(busy||destroyed)return;device=null;int count=0;for(UsbDevice d:manager.getDeviceList().values()){note(String.format(Locale.US,"USB %04x:%04x IF数=%d",d.getVendorId(),d.getProductId(),d.getInterfaceCount()));if(d.getVendorId()==0x3941&&d.getProductId()==0xaf50)note(describe(d));if(d.getVendorId()==0x3941&&d.getProductId()==0xaf50){device=d;count++;}}if(count!=1)device=null;dfuDevice=findUnique(DFU_PID);if(device!=null&&dfuDevice!=null){device=null;dfuDevice=null;}if(dfuDevice==null||approvedProbe!=null&&!approvedProbe.startsWith(dfuDevice.getDeviceName()+"|"))approvedProbe=null;status.setText(dfuDevice!=null?("GT DFU (AF51) / USB許可="+manager.hasPermission(dfuDevice)):(device==null?"GT通常モード(3941:AF50)を1台接続してください":("GT検出 / USB許可="+manager.hasPermission(device))));controls();}
     private void permission(){if(device==null||busy)return;if(manager.hasPermission(device)){refresh();return;}Intent i=new Intent(PERMISSION).setPackage(getPackageName());int flags=PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0);manager.requestPermission(device,PendingIntent.getBroadcast(this,0,i,flags));}
-    private void start(){if(busy||device==null||!manager.hasPermission(device))return;UsbDevice d=device;boolean allowForce=force.isChecked();int selection=pages.getSelectedItemPosition();busy=true;running=true;values.setText("計測開始…");controls();worker.execute(()->measure(d,allowForce,selection));}
+    private void start(){if(busy||device==null||!manager.hasPermission(device))return;int selection=pages.getSelectedItemPosition();if(selection==3){new AlertDialog.Builder(this).setTitle("ページ2の実験読み出し（1回）").setMessage("Geometry V2 Diagnostic Page2専用FWを書き込み済みの場合のみ実施。グラスを外してください。レジスタの読み出し可否・副作用は未確認です。映像停止やUSB切断が起きたら再送せずケーブルを抜き差しし、通常モード復帰を確認してください。").setNegativeButton("中止",null).setPositiveButton("1回だけ読み出す",(dialog,which)->beginMeasure(3)).show();return;}beginMeasure(selection);}
+    private void beginMeasure(int selection){if(busy||device==null||!manager.hasPermission(device)||destroyed)return;UsbDevice d=device;boolean allowForce=force.isChecked();busy=true;running=true;values.setText("計測開始…");controls();worker.execute(()->measure(d,allowForce,selection));}
     private void measure(UsbDevice d,boolean allowForce,int selection){
         UsbDeviceConnection conn=null;UsbInterface intf=null;boolean claimed=false;
-        int ok=0,errors=0,p0=0,p1=0;long seq=0;epoch=SystemClock.elapsedRealtime();
+        int ok=0,errors=0,p0=0,p1=0,p2=0;long seq=0;epoch=SystemClock.elapsedRealtime();
         File file=new File(getFilesDir(),"GT_studio_"+System.currentTimeMillis()+".csv");
         try(BufferedWriter w=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file),StandardCharsets.UTF_8))){
             w.write("elapsed_ms,seq,status,tx_bytes,rx_bytes,requested_page,returned_marker,raw_hex");for(int j=0;j<12;j++)w.write(",w"+j);w.newLine();w.flush();latest=file;
@@ -95,9 +96,9 @@ public class MainActivity extends Activity {
             claimed=conn.claimInterface(intf,false);if(!claimed&&allowForce){note("通常claim失敗。明示許可された強制claimを試行");claimed=conn.claimInterface(intf,true);}if(!claimed)throw new IOException("診断用IF claim失敗。公式アプリを閉じて再試行。必要な場合のみ強制claimを許可してください。");
             note("open成功。66 00の固定診断ページのみ読み出します。");
             epoch=SystemClock.elapsedRealtime();int consecutive=0;
-            while(running&&SystemClock.elapsedRealtime()-epoch<10000){
+            while(running&&SystemClock.elapsedRealtime()-epoch<10000&&(selection!=3||seq==0)){
                 long tick=SystemClock.elapsedRealtime();seq++;int page=selection==0?(int)((seq-1)%2):selection-1;
-                byte[] req=Packet.request();if(page==1){req[4]=0x47;req[5]=1;}byte[] response=new byte[64];int tx,rx=-1;
+                byte[] req=Packet.request();if(page==1||page==2){req[4]=0x47;req[5]=(byte)page;}byte[] response=new byte[64];int tx,rx=-1;
                 if(useHid){
                     tx=-1;
                     try{
@@ -115,17 +116,21 @@ public class MainActivity extends Activity {
                 else {tx=conn.bulkTransfer(out,req,64,300);if(tx==64)rx=conn.bulkTransfer(in,response,64,500);}
                 long ms=SystemClock.elapsedRealtime()-epoch;
                 boolean signature=Packet.valid(response,rx);int marker=rx==64?(response[63]&255):-1;
-                if(tx==64&&signature&&(marker==9||marker==10)&&(selection==0||marker==9+page)){
+                if(tx==64&&signature&&(marker==9||marker==10||marker==11)&&(selection==0?(marker==9||marker==10):marker==9+page)){
                     int actualPage=marker-9;
-                    ok++;consecutive=0;if(actualPage==0)p0++;else p1++;
+                    ok++;consecutive=0;if(actualPage==0)p0++;else if(actualPage==1)p1++;else p2++;
                     writeRow(w,ms,seq,actualPage==page?"OK":"OK_OTHER_PAGE",tx,rx,page,response,true);
-                    final String msg=String.format(Locale.US,"ページ0: %d件 / ページ1: %d件\n最新ページ: %d / marker: %d\nw10: %d / w11: %d\n経過: %d ms",p0,p1,actualPage,marker,Packet.u32(response,52),Packet.u32(response,56),ms);
+                    final String msg=actualPage==2?geometryValues(response):String.format(Locale.US,"ページ0: %d件 / ページ1: %d件\n最新ページ: %d / marker: %d\nw10: %d / w11: %d\n経過: %d ms",p0,p1,actualPage,marker,Packet.u32(response,52),Packet.u32(response,56),ms);
                     runOnUiThread(()->{if(!destroyed)values.setText(msg);});
                 }else{errors++;consecutive++;String reason=tx!=64?"TX_ERROR":rx<0?"RX_TIMEOUT":rx!=64?"RX_LENGTH":!signature?"BAD_SIGNATURE":"PAGE_MISMATCH";
                     writeRow(w,ms,seq,reason,tx,rx,page,response,false);note("#"+seq+" "+reason+" page="+page+" marker="+marker+" TX="+tx+" RX="+rx);if(consecutive>=3){note("連続3回失敗したため停止。ファームウェアの版も確認してください。");running=false;}}
                 w.flush();long delay=100-(SystemClock.elapsedRealtime()-tick);if(delay>0&&running)SystemClock.sleep(delay);
             }
-        }catch(Exception e){errors++;String detail="ERROR: "+e.getMessage();note(detail);try(BufferedWriter ew=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file,true),StandardCharsets.UTF_8))){ew.write(String.format(Locale.US,"%d,%d,\"%s\"",SystemClock.elapsedRealtime()-epoch,seq,detail.replace("\"","\"\"").replace("\n"," | ").replace("\r","")));for(int j=0;j<17;j++)ew.write(",");ew.newLine();}catch(IOException ignored){note("CSVエラー追記失敗");}}finally{if(conn!=null){try{if(claimed)conn.releaseInterface(intf);}finally{conn.close();}}if(capture!=null)capture.recordCsv(file,captureFwInfo()+"\nmeasurement_file="+file.getName()+"\n");running=false;busy=false;note("終了: 有効応答="+ok+" ページ0="+p0+" ページ1="+p1+" エラー="+errors+"。CSVを保存してください。");runOnUiThread(()->{if(!destroyed){status.setText("計測終了");controls();}});}
+        }catch(Exception e){errors++;String detail="ERROR: "+e.getMessage();note(detail);try(BufferedWriter ew=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file,true),StandardCharsets.UTF_8))){ew.write(String.format(Locale.US,"%d,%d,\"%s\"",SystemClock.elapsedRealtime()-epoch,seq,detail.replace("\"","\"\"").replace("\n"," | ").replace("\r","")));for(int j=0;j<17;j++)ew.write(",");ew.newLine();}catch(IOException ignored){note("CSVエラー追記失敗");}}finally{if(conn!=null){try{if(claimed)conn.releaseInterface(intf);}finally{conn.close();}}if(capture!=null)capture.recordCsv(file,captureFwInfo()+"\nmeasurement_file="+file.getName()+"\n");running=false;busy=false;note("終了: 有効応答="+ok+" ページ0="+p0+" ページ1="+p1+" ページ2="+p2+" エラー="+errors+"。CSVを保存してください。");runOnUiThread(()->{if(!destroyed){status.setText("計測終了");controls();}});}
+    }
+    private static String geometryValues(byte[] r){
+        String[] names={"42110014","42120014","42110084","42120084","42E00010","42F00010","42E00014","42F00014","42E00018","42F00018","42600018","42700018"};
+        StringBuilder b=new StringBuilder("ページ2 / marker 11（生値・意味未確定）\n");for(int i=0;i<names.length;i++)b.append(String.format(Locale.US,"%s = 0x%08X (%d)\n",names[i],Packet.u32(r,12+i*4),Packet.u32(r,12+i*4)));return b.toString();
     }
     // Existing GT 20261102 USB command 66 A2 01, verified against original and Studio V1.
     // No DFU, no direct MMIO writes, no automatic resend. Only the known Pixel HID pair.
