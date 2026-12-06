@@ -1,1 +1,7 @@
-Base: latest recovered MainActivity(5).java, original V2 Android updater project skeleton. No firmware binary generated or modified. Five Java sources syntax checked with javac parser (not symbol resolution); AndroidManifest.xml and two resources XML parsed successfully. Android SDK/Gradle absent, APK not built. Existing USB/DFU functions preserved; new capture hooks, transfer provenance string and UI lock while capture/export active. Real device functionality untested.
+V3.5.0 Border Studio / based on user-supplied V3.4.1
+PASS: Java syntax parsing (JavacTask.parse with --release 17), all six Java sources.
+PASS: Android XML syntax parsing.
+PASS: original HID acquisition loop unchanged, original local DFU updater block byte identical, Packet.java and screenshot service / photo provider byte identical.
+PASS: H23/H26 12-entry address table extracted from supplied DFU binaries at file offset 0x35460; no claim of register semantics or installed FW readback.
+PASS: source ZIP integrity (tested after packaging).
+NOT TESTED: Android API type checking, Gradle APK build (Android SDK absent, network unavailable), signing, installation, USB/DFU, external display or optical behavior.

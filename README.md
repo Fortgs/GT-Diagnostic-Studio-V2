@@ -1,23 +1,26 @@
-# GT Diagnostic Studio V3.1 — Visual evidence (experimental)
+# GT Diagnostic Studio V3.5.0
 
-2026-12-05 / Pixel 9a / RayNeo GT. Existing MainActivity(5).java (manual resync version) is the base. No firmware included; no changes to USB request format, DFU transfer, firmware, EDID or display settings. The existing 24 diagnostic items remain unchanged. Min SDK 26 (external screenshot requires Android 11/API30+); compileSdk 35, targetSdk 32 retained from the existing build. Same package ID jp.local.gtreceiver. Version code 4 / version 3.1. No network permissions or automatic upload.
+V3.4.1ベース。既存パッケージID `jp.local.gtreceiver` を維持、versionCode 7 / versionName 3.5.0。
 
-## Build in existing GitHub repository
-1. Extract this ZIP. Replace the corresponding `app/`, Gradle files and `.github/workflows/build.yml` files in the existing repository (including new XML and Java files). Do not replace only MainActivity: three new Java classes and resource declarations are required. Preserve repository-specific signing settings, secrets and wrapper if present. The included workflow is the original manual build workflow.
-2. GitHub Actions > Build GT Receiver Diagnostic APK > Run workflow > download GT-Receiver-Diagnostic-APK artifact, extract and install its debug APK.
-3. If Android reports signature mismatch, export any old CSV before uninstalling the previous build. Never uninstall during a DFU operation. Accessibility permission must be granted again if app is reinstalled.
+## 今回の追加
+- 余白診断ボタン：外部ディスプレイを再検出し、1台なら自動選択。複数なら既存の外部画面選択欄を使用。
+- スマホ側の操作で基準キャンバス2560×800の黒帯幅（0/16/32/64/96/128/192/256/320）と辺（全辺、上下、左右、個別）を切替。グラス側に操作パネルを重ねない。
+- 四色の端＋格子、全面黒/灰/白、1/2/4/8基準px縞。静止表示のみ、USB命令なし。Android表示領域・物理モード・基準からの縮尺を記録する。物理ピクセル1:1は保証しない。
+- 任意の実機FW名・倍率・モードの手入力欄を追加（自己申告、実機読み戻しではない）。診断開始時に記録。
+- 観察メモと設定・時刻を現在の診断セットへ保存。外部画面PNGも同じ設定を記録。既存のアクセシビリティ許可が必要。
+- 過去の診断セットを選択し再エクスポート。新規セットも従来どおり。
+- LUT全取得ショートカット（既存の確認を省略しない）。診断開始時の外部画面情報/パターンをCSV付属メタデータへ記録。
+- ページ2の表示をw番号中心に変更、H23/H26の固定アドレス表を実ファイルから記録。未知FWへの適用は保証しない。
+- HIDパケット形式、受信補正、DFUコマンドと更新手順は変更しない。FWは同梱しない。
 
-## First test (no FW change)
-- Keep Geometry V2 installed, connect GT to Pixel 9a as usual. Keep the diagnostic app on the phone display, desktop on external display. Start a new diagnostic set; export any previous set first. USB permission and forced claim are still explicit as in prior app.
-- Open "ユーザー補助サービスを設定" and enable "GT外部画面キャプチャ". Android may restrict enabling accessibility for a sideloaded app. If so, inspect the Android app-info restricted settings and grant only if you trust your locally built app. This app does not request window content or collect accessibility events. Capture is only performed after button press; disable service after testing if desired.
-- Return to app, "外部画面を再検出"; choose the intended external display (never phone display). Record display ID, mode width/height and refresh rate. Display Mode values are not proof of DP signal timing. First capture the normal desktop PNG. Check that preview is the external desktop, not phone. If screenshot fails (OS policy / invalid display / secure content), preserve error log. Do not assume the API works on this Pixel until tested.
-- Show the coordinate test pattern on the external display. Screenshot again. Presentation logical size may differ from physical display; the drawn coordinates and captured PNG dimensions are recorded. The pattern is diagnostic, not a firmware setting. Close the pattern to return to desktop.
-- Remove glasses. With pattern held on screen, use left/right camera buttons to photograph corresponding lens from eye position; keep connection and support cable. If phone camera cannot be aligned or opening camera changes external content, use a second camera/device and import left/right photos separately. Check visible pattern, no reflections/exposure clipping; do not point camera or optics toward sun. Full-size camera JPEG is requested through a one-time grant to a nonexported temp-photo provider; import preserves original bytes (may include EXIF metadata). Original JPEG orientation is preserved; preview may be rotated. Capture times are not synchronized. Imported photo time unknown; metadata records import time.
-- Run normal 10-second USB diagnostics, save ZIP via "画像・診断CSV・ログをZIP保存". Send ZIP for analysis after checking images for private desktop contents / photo metadata. ZIP includes per-image timestamps, external display info, selected/last-transfer FW hashes if known, CSV collected in this session, and current screen log (existing limited log, not complete historical log). FW selection/last transfer is NOT installed firmware readback. New session or full app restart starts a separate group; previous sessions remain app-private and cannot be reopened from this UI; export before switching sessions.
+## ビルド
+既存GitHubリポジトリに本ZIPの中身を展開・上書きしコミット。Actions > Build GT Receiver Diagnostic APK > Run workflow。成功後 `GT-Receiver-Diagnostic-APK` を取得・展開しAPKをインストール。
+ローカルはJDK17、Gradle 8.9、Android SDK platform 35/build-tools 35.0.0で `gradle assembleDebug --no-daemon`。
+既存APKと署名が異なる場合は上書き不可。アンインストール前に診断ZIPを保存し、可能なら以前と同じ署名鍵を使う。GitHub hosted runnerのdebug署名は毎回変わり得る。
 
-## What remains unimplemented
-- No digital readback from GT pixel pipeline; framebuffer existence/access/layout is unknown. The existing transformation-table pointers are not treated as image memory. Optical photos are the real observed output; Android screenshot is pre-GT. No arbitrary MMIO/RAM reads. No new firmware or additional 24-item protocol pages in this build.
-- No video capture; external display screen recording needs a separate compatible API/permission strategy and is not required for first static comparison. No simultaneous optical and digital trigger.
-- Android SDK and Gradle are unavailable in the current execution environment. Java syntax parsed with JDK compiler parser and XML parsed; no Android API typecheck, APK build, or device test. Use GitHub workflow and report build errors if any. Screenshot/Presentation/camera behavior on external desktop must be tested on the Pixel.
+## 今回のテスト
+H26のまま、2560×800・85%・Pinned。黒帯0/32/96/192を順番に手動選択。外側の色が消えるか確認し、必要なら各条件で観察メモを保存。FW更新・LUT取得不要。
+アーティファクトが強い場合は装着を中止。全面白は必要時だけ短く使用。既存の実験的FW書き込みは従来の注意事項に従う。
 
-References: https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#takeScreenshot(int,java.util.concurrent.Executor,android.accessibilityservice.AccessibilityService.TakeScreenshotCallback) ; https://developer.android.com/reference/android/provider/MediaStore ; https://developer.android.com/reference/android/app/Presentation
+## 検証範囲
+Java構文解析、XML解析、元ソースとの差分、ZIP整合性のみ。Android SDKがなくネットワークも利用できないためAPKビルド・端末テスト未実施。

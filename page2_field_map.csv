@@ -1,0 +1,13 @@
+page,marker,word,H23_address_hex,H26_address_hex,meaning
+2,11,0,0x42E0018C,0x42110014,raw; semantics unverified; address table at file offset 0x35460
+2,11,1,0x42F0018C,0x42120014,raw; semantics unverified; address table at file offset 0x35460
+2,11,2,0x42600148,0x42110084,raw; semantics unverified; address table at file offset 0x35460
+2,11,3,0x42700148,0x42120084,raw; semantics unverified; address table at file offset 0x35460
+2,11,4,0x42E00104,0x42E00104,raw; semantics unverified; address table at file offset 0x35460
+2,11,5,0x42F00104,0x42F00104,raw; semantics unverified; address table at file offset 0x35460
+2,11,6,0x42600104,0x42600104,raw; semantics unverified; address table at file offset 0x35460
+2,11,7,0x42700104,0x42700104,raw; semantics unverified; address table at file offset 0x35460
+2,11,8,0x42600018,0x4211000C,raw; semantics unverified; address table at file offset 0x35460
+2,11,9,0x42700018,0x4212000C,raw; semantics unverified; address table at file offset 0x35460
+2,11,10,0x43205210,0x43205210,raw; semantics unverified; address table at file offset 0x35460
+2,11,11,0x8000EA28,0x8000EA28,raw; semantics unverified; address table at file offset 0x35460
